@@ -28,7 +28,7 @@ typedef struct {
     lqtt_retained_msg_t retained[LQTT_MAX_TOPICS][LQTT_MAX_RETAINED_MESSAGES];
     uint8_t retain_head[LQTT_MAX_TOPICS]; // Next write index in retained[topic_id] (0..9)
     // Next ring index to send to client, or LQTT_RETAIN_CAUGHT_UP
-    uint8_t client_retain_idx[LQTT_MAX_TOPICS][LQTT_MAX_CLIENTS];
+    uint8_t client_retain_index[LQTT_MAX_TOPICS][LQTT_MAX_CLIENTS];
     uint8_t sent_packet_id; // The ID of the last outbound broker publish
 } lqtt_broker_node_t;
 

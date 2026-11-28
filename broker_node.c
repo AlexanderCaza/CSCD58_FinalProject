@@ -93,7 +93,7 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    if (!broker_controller_init(&broker_controller, sock, BROKER_ID)) {
+    if (!broker_controller_init(&broker_controller, sock)) {
         fprintf(stderr, "Failed to init broker_controller\n");
         close(sock);
         return 1;
@@ -130,7 +130,6 @@ int main(int argc, char **argv) {
                 uint8_t buf[MAX_PACKET_LENGTH];
                 int n = raw_recv(sock, buf, sizeof(buf));
                 if (n > 0) {
-                    print_received(buf, n);
                     broker_process_packet(&broker_controller, buf, (size_t)n);
                 }
             }

@@ -16,7 +16,7 @@ bool lqtt_broker_init(lqtt_broker_node_t *broker_node) {
     broker_node->node_id = BROKER_ID;
     // Mark all retained message slots as empty and client cursors as caught up
     memset(broker_node->retained, LQTT_SLOT_EMPTY, sizeof(broker_node->retained));
-    memset(broker_node->client_retain_idx, LQTT_RETAIN_CAUGHT_UP, sizeof(broker_node->client_retain_idx));
+    memset(broker_node->client_retain_index, LQTT_RETAIN_CAUGHT_UP, sizeof(broker_node->client_retain_index));
     return true;
 }
 
