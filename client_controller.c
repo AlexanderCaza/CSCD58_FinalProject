@@ -20,12 +20,11 @@ static uint16_t next_jitter_ticks(void) {
 // Sends a packet and if needed enters it into the retransmission tracking system
 static bool send_and_track(client_controller_t *controller, bool track_ack,
                            uint8_t expected_ack, const lqtt_packet_t *packet) {
-    if (raw_send(controller->sock, controller->client_id, (const uint8_t *)packet, packet->length) < 0) {
-        return false;
-    }
+    int sent = raw_send(controller->sock, controller->client_id,
+                        (const uint8_t *)packet, packet->length);
 
     if (!track_ack) {
-        return true;
+        return sent >= 0;
     }
 
     for (size_t i = 0; i < CLIENT_MAX_INFLIGHT; i++) {
@@ -41,6 +40,7 @@ static bool send_and_track(client_controller_t *controller, bool track_ack,
         }
     }
 
+    // No free inflight slot available
     return false;
 }
 
@@ -92,7 +92,7 @@ static void handle_broker_publish(client_controller_t *controller, const lqtt_pa
     }
 
     // Ignore publishes for topics we are no longer subscribed to
-    if (controller->node.subbed_topics[topic_id] == 0) {
+    if (controller->subbed_topics[topic_id] == 0) {
         return;
     }
 

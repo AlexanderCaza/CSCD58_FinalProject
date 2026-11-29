@@ -41,9 +41,6 @@ bool create_subscribe_packet(lqtt_client_node_t *client_node,
     // Compute and add the checksum
     packet->checksum = compute_checksum(packet);
 
-    // Update client node
-    client_node->subbed_topics[topic_id] = qos + 1; // 1 = QoS 0, 2 = QoS 1
-
     return true;
 }
 

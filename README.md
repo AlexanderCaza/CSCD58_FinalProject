@@ -1,0 +1,154 @@
+**How to Run The Demo Code:**
+
+To build the code:
+make
+
+To build mininet topo:
+sudo python3 topo.py
+
+To launch the node terminals:
+inside mininet CLI:
+xterm b1 c1 c2 c3
+
+To boot the nodes:
+In b1 cli: ./broker_node b1-eth0
+
+In c1 cli: ./client_node c1-eth0 1
+
+In c2 cli: ./client_node c2-eth0 2
+
+In c3 cli: ./client_node c3-eth0 3
+
+To subscribe, publish, and unsubscribe on a client:
+sub 1
+publish 1 hello
+unsub 1
+
+To inject packet loss from c1 to b1:
+c1 tc qdisc replace dev c1-eth0 root netem loss 50%
+
+To inject bit corruption from b1 to clients:
+b1 tc qdisc replace dev b1-eth0 root netem corrupt 50%
+
+**Project Structure Overview**
+packet.c/packet.h: Used to structure LQTT frames, defines header/flag/message-type constants, and provides helper functions for computing and verifying the 8-bit ones'-complement checksum.
+
+lqtt_client.c/lqtt_client.h: Implements client-side protocol state and packet builders for SUBSCRIBE, UNSUBSCRIBE, PUBLISH, and PUBACK.
+
+lqtt_broker.c/lqtt_broker.h: Implements broker-side protocol state, including subscription tables, per-topic retain ring buffers, and packet builders for SUBACK, UNSUBACK, PUBLISH, and PUBACK.
+
+client_controller.c/client_controller.h: Provides an interface for apps to use LQTT as a client.
+
+broker_controller.c/broker_controller.h: Provides an interface for apps to use LQTT as a broker.
+
+raw_ethernet.c/raw_ethernet.h: Handles raw Ethernet socket and frames over the underlying network interface to send and receive LQTT packets over the Ethernet broadcast address to simulate a radio link.
+
+client_node.c: Runs the interactive client CLI application over a non-blocking raw Ethernet socket using poll() and monotonic tick timers. Supports sub, publish, and unsub with optional -qos and -retain flags.
+
+broker_node.c: Runs the broker node over a non-blocking raw Ethernet socket using poll() and monotonic tick timers, handling incoming frames and periodic controller ticks.
+
+**Documentation:**
+# LQTT Protocol & Implementation
+
+This project defines **LQTT**, a lightweight publish/subscribe wire protocol designed for constrained/wireless edge nodes, alongside a reference implementation in C. Because the protocol specification and the implementation are independent, any implementation that adheres to the packet specification is valid even if inplementation details defer. The specification and the reference implementation are documented separately below.
+---
+
+## Protocol Specification
+
+### Packet Structure
+
+LQTT packets an 8-byte header followed by an optional payload (up to 120 bytes), with a maximum total packet size of 128 bytes:
+
+```text
+ 0                   1                   2                   3
+ 0 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0 1
++-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
+|  Length (1B)  |  MsgType (1B) |   Flags (1B)  |  TopicID (1B) |
++-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
+|          NodeID (2B)          |   MsgID (1B)  | Checksum (1B) |
++-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
+| Payload (up to 120 bytes) ...                                 |
++-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
+```
+
+* **Length (1 byte):** Total packet length in bytes (maximum of 128 due to the 8-bit field width).
+* **MsgType (1 byte):** Message type identifier (`1`–`6`; see table below).
+* **Flags (1 byte):** Bitfield encoding `QoS`, `Retain`, and `Dupe` flags.
+* **TopicID (1 byte):** Topic identifier (`0`–`255`).
+* **NodeID (2 bytes):** Identifier of the sending node (`0`–`65535`).
+* **MsgID (1 byte):** Message identifier (`0`–`255`). Should be unique among active in-flight messages for a given `(client, TopicID)` pair.
+* **Checksum (1 byte):** 8-bit complement checksum computed across all packet bytes except the `Checksum` field itself.
+* **Payload (0–120 bytes):** Application message payload.
+
+### Message Types
+
+| Value | Message | Direction / Purpose |
+| :--- | :--- | :--- |
+| `1` | **Subscribe** | Client requests subscription to a `TopicID` from the broker. |
+| `2` | **Subscribe-ACK** | Broker acknowledges that the client is subscribed to the `TopicID`. |
+| `3` | **Unsubscribe** | Client requests unsubscription from a `TopicID`. |
+| `4` | **Unsubscribe-ACK** | Broker acknowledges receipt and completion of unsubscription from the `TopicID`. |
+| `5` | **Publish** | Client sends a message to the broker, or the broker forwards/publishes a message to a client. |
+| `6` | **Publish-ACK** | Broker acknowledges a valid `Publish` from a client, or a client acknowledges a valid `Publish` from the broker. |
+
+### Flags Byte
+
+The `Flags` byte uses its three least-significant bits as follows:
+
+* **Bit 0 (LSB) — QoS:**
+  * `0`: No acknowledgment required.
+  * `1`: Expects an ACK; retransmits up to an implementation-defined number of times with jitter until acknowledged.
+* **Bit 1 — Retain:**
+  * `0`: Do not retain the message.
+  * `1`: Retain the message for delivery to new or reconnecting subscribers until evicted by newer retained messages (maximum retain buffer size is implementation-defined).
+* **Bit 2 — Dupe:**
+  * `0`: Original transmission.
+  * `1`: Retransmission of a previously sent message.
+
+---
+
+## Reference Implementation
+
+The C implementation separates protocol state machines from transport/medium handling so raw LQTT frames can be passed across any underlying medium. It is organized into **client** and **broker** controllers.
+
+### Client Controller (`client_controller.h` / `client_controller.c`)
+
+* `bool client_controller_init(client_controller_t *controller, int sock, uint16_t client_id, client_message_callback_t on_message)`
+  Initializes the client controller, socket binding, node ID, and incoming message callback (`typedef void (*client_message_callback_t)(uint8_t topic_id, const uint8_t *payload, uint8_t payload_len)`). Returns `true` on success and `false` on failure.
+* `bool client_subscribe(client_controller_t *controller, uint8_t topic_id, bool qos1)`
+  Sends a `SUBSCRIBE` packet for `topic_id` at the requested QoS level and tracks/retransmits until `SUBACK` or timeout.
+* `bool client_unsubscribe(client_controller_t *controller, uint8_t topic_id)`
+  Sends an `UNSUBSCRIBE` packet for `topic_id` and tracks it until `UNSUBACK` or timeout.
+* `bool client_publish(client_controller_t *controller, uint8_t topic_id, bool qos1, bool retain, const uint8_t *payload, uint8_t payload_len)`
+  Publishes a payload to `topic_id` with the specified QoS 1 and retain flags.
+* `void client_process_packet(client_controller_t *controller, const uint8_t *buf, size_t len)`
+  Entry point for raw incoming LQTT packets from the transport medium. Validates length and checksum, clears matching in-flight entries upon receiving ACKs, deduplicates QoS messages, and invokes `on_message` for valid deliveries.
+* `void client_controller_tick(client_controller_t *controller)`
+  Advances retransmission counters by one tick for unacknowledged `SUBSCRIBE`, `UNSUBSCRIBE`, and QoS 1 `PUBLISH` packets. Intended to simulate periodic timer ticks on synchronous/Linux hosts (where an embedded RTOS might instead use hardware/kernel timers such as Zephyr `k_timer`).
+
+### Broker Controller (`broker_controller.h` / `broker_controller.c`)
+
+* `bool broker_controller_init(broker_controller_t *controller, int sock)`
+  Initializes the broker controller, its internal `lqtt_broker_node_t` state, and socket binding. Returns `true` on success and `false` on failure.
+* `void broker_process_packet(broker_controller_t *controller, const uint8_t *buf, size_t len)`
+  Entry point for raw incoming LQTT packets from the transport medium. Validates length and checksum, manages subscriptions/unsubscriptions, updates the retain ring buffer, sends ACKs, and fans out published messages to subscribed clients.
+* `void broker_controller_tick(broker_controller_t *controller)`
+  Advances QoS 1 retransmission counters by one tick and flushes pending retained messages to clients that have fallen behind. Simulates periodic timer execution on synchronous/Linux hosts.
+
+### Tuning & Resource Parameters
+
+Current implementation defaults balance reliability, memory footprint, and testability:
+
+#### Client
+* **Max in-flight QoS 1 messages per client:** `32`
+* **Max retries (client $\rightarrow$ broker ACK-required messages):** `5`
+* **Retry interval:** `200` ticks *(set intentionally high to make QoS behavior easier to observe/test)*
+* **Retry jitter:** `0` to `15` ticks
+* **Tick duration:** `10 ms`
+
+#### Broker
+* **Max in-flight QoS 1 messages per client:** `8`
+* **Max retries (broker $\rightarrow$ client ACK-required messages):** `5`
+* **Retry interval:** `20` ticks
+* **Retry jitter:** `0` to `15` ticks
+* **Tick duration:** `50 ms`

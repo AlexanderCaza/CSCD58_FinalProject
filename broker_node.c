@@ -14,7 +14,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#define TICK_MS 10
+#define TICK_MS 50
 
 static broker_controller_t broker_controller;
 

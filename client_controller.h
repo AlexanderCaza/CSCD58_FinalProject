@@ -8,7 +8,7 @@
 
 #define CLIENT_MAX_TOPICS 256
 #define CLIENT_MAX_INFLIGHT 32
-#define CLIENT_BASE_RETRY_TICKS 20 // 20 ticks between retransmissions
+#define CLIENT_BASE_RETRY_TICKS 200 // 200 ticks between retransmissions
 #define CLIENT_MAX_JITTER_TICKS 15 // 15 ticks of jitter for retransmission attempts
 #define CLIENT_MAX_RETRIES 5 // Max retries per un-acked message before giving up
 
@@ -45,13 +45,13 @@ typedef struct {
 bool client_controller_init(client_controller_t *controller, int sock, uint16_t client_id,
                             client_message_callback_t on_message);
 
-// Sends a SUBSCRIBE request for topic_id at the requested QoS level and tracks it until SUBACK.
+// Sends a SUBSCRIBE request for topic_id at the requested QoS level and tracks it until SUBACK  or timeout occurs.
 bool client_subscribe(client_controller_t *controller, uint8_t topic_id, bool qos1);
 
-// Sends an UNSUBSCRIBE request for topic_id and tracks it until UNSUBACK.
+// Sends an UNSUBSCRIBE request for topic_id and tracks it until UNSUBACK or timeout occurs.
 bool client_unsubscribe(client_controller_t *controller, uint8_t topic_id);
 
-// Publishes a payload to topic_id (with optional QoS 1 tracking and retain flag).
+// Publishes a payload to topic_id (with specified QoS 1 tracking and retain flag).
 bool client_publish(client_controller_t *controller, uint8_t topic_id, bool qos1, bool retain,
                     const uint8_t *payload, uint8_t payload_len);
 
