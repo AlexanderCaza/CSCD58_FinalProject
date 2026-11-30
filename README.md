@@ -1,77 +1,112 @@
 # LQTT Protocol & Implementation
 
-This project defines **LQTT**, a lightweight publish/subscribe wire protocol designed for constrained/wireless edge nodes, alongside a reference implementation in C. Because the protocol specification and the implementation are independent, any implementation that adheres to the packet specification is valid even if inplementation details defer. The specification and the reference implementation are documented separately below.
+This project defines **LQTT**, a lightweight publish/subscribe wire protocol designed for constrained/wireless edge nodes, alongside a reference implementation in C. Because the protocol specification and the implementation are independent, any implementation that adheres to the packet specification is valid even if implementation details differ. The specification and the reference implementation are documented separately below.
 
 ---
 
-## How to Run The Demo Code
+## How to Run and Test the Implementation
+
+### Pre-setup Steps (if Mininet is not installed natively)
+
+1. Download `Mininet-VM.ova` from https://utoronto-my.sharepoint.com/:u:/g/personal/alexander_caza_mail_utoronto_ca/IQCpH7J8ZWzOQbVmLb0vp84vAa6TebMOQc3fVg_-NIMauD0?e=lfn5bq.
+2. Install `Mininet-VM.ova` as a virtual machine in VirtualBox.
+3. If you see an adapter 2 error about `vboxnet0` being missing:
+   - In the main VirtualBox Manager window, go to **File > Tools > Network Manager**.
+   - Under the **Host-only Networks** tab, click **Create** to automatically generate `vboxnet0`.
+   - Retry launching the VM.
+4. Launch the VM (the default username and password, if prompted, are both `mininet`).
+5. In the VM CLI, run `ip -4 addr show scope global` and note the IP address.
+6. In your host console, connect via X11 forwarding:
+   ```bash
+   ssh -Y mininet@<IP>
+   ```
+7. Enter the `CSCD58 Final Project` directory in the Mininet VM terminal and follow the steps below.
 
 ### Build the code
 ```bash
 make
 ```
 
-### Build mininet topo
+### Build the Mininet topology
 ```bash
 sudo python3 topo.py
 ```
+*(Or if running on a VM with X11 forwarding issues, use: `sudo DISPLAY="$DISPLAY" XAUTHORITY="$HOME/.Xauthority" python3 topo.py`)*
 
 ### Launch the node terminals
-Inside mininet CLI:
+Inside the Mininet CLI:
 ```bash
 xterm b1 c1 c2 c3
 ```
 
 ### Boot the nodes
-In `b1` cli:
+In the `b1` CLI:
 ```bash
 ./broker_node b1-eth0
 ```
 
-In `c1` cli:
+In the `c1` CLI:
 ```bash
 ./client_node c1-eth0 1
 ```
 
-In `c2` cli:
+In the `c2` CLI:
 ```bash
 ./client_node c2-eth0 2
 ```
 
-In `c3` cli:
+In the `c3` CLI:
 ```bash
 ./client_node c3-eth0 3
 ```
 
-### Subscribe, publish, and unsubscribe on a client
-```text
-sub 1
-publish 1 hello
-unsub 1
-```
+### Commands on a Client
 
-### Inject packet loss from c1 to b1
+- `sub <topicId>` *(e.g., `sub 1`)* — Subscribe to `<topicId>` with default QoS 0.
+- `sub -qos=1 <topicId>` *(e.g., `sub -qos=1 1`)* — Subscribe to `<topicId>` requesting QoS 1 delivery from the broker. The broker expects a `PUBACK` from the client on that topic and will retransmit if it is not received.
+- `publish <topicId> <message>` *(e.g., `publish 1 hello`)* — Publish `<message>` to subscribers of `<topicId>` using default flags (`qos=0`, `retain=0`).
+- `publish -qos=1 <topicId> <message>` *(e.g., `publish -qos=1 1 hello`)* — Publish `<message>` with QoS 1 enabled ("at-least-once" delivery to the broker using `PUBACK` tracking and retransmissions).
+- `publish -retain=1 <topicId> <message>` *(or `publish -qos=1 -retain=1 <topicId> <message>`)* — Instruct the broker to retain the message so late or reconnecting subscribers receive it.
+- `unsub <topicId>` *(e.g., `unsub 1`)* — Unsubscribe from `<topicId>`.
+
+### Inject packet loss from `c1` to `b1`
 ```bash
 c1 tc qdisc replace dev c1-eth0 root netem loss 50%
 ```
 
-### Inject bit corruption from b1 to clients
+### Inject bit corruption from `b1` to clients
 ```bash
 b1 tc qdisc replace dev b1-eth0 root netem corrupt 50%
 ```
+
+### Testing the retain flag
+1. In the `c1` CLI:
+   ```text
+   publish -retain=1 1 hello
+   ```
+2. In the `c1` CLI:
+   ```text
+   publish -retain=1 1 good day
+   ```
+3. In the `c2` CLI:
+   ```text
+   sub 1
+   ```
+
+`c2` receives both sent messages even though they were published before it subscribed. *(Note: Subscribing is only required to receive messages on a topic; an unsubscribed client can still publish messages.)*
 
 ---
 
 ## Project Structure Overview
 
-* **`packet.c` / `packet.h`:** Used to structure LQTT frames, defines header/flag/message-type constants, and provides helper functions for computing and verifying the 8-bit ones'-complement checksum.
-* **`lqtt_client.c` / `lqtt_client.h`:** Implements client-side protocol state and packet builders for SUBSCRIBE, UNSUBSCRIBE, PUBLISH, and PUBACK.
-* **`lqtt_broker.c` / `lqtt_broker.h`:** Implements broker-side protocol state, including subscription tables, per-topic retain ring buffers, and packet builders for SUBACK, UNSUBACK, PUBLISH, and PUBACK.
-* **`client_controller.c` / `client_controller.h`:** Provides an interface for apps to use LQTT as a client.
-* **`broker_controller.c` / `broker_controller.h`:** Provides an interface for apps to use LQTT as a broker.
-* **`raw_ethernet.c` / `raw_ethernet.h`:** Handles raw Ethernet socket and frames over the underlying network interface to send and receive LQTT packets over the Ethernet broadcast address to simulate a radio link.
-* **`client_node.c`:** Runs the interactive client CLI application over a non-blocking raw Ethernet socket using `poll()` and monotonic tick timers. Supports `sub`, `publish`, and `unsub` with optional `-qos` and `-retain` flags.
-* **`broker_node.c`:** Runs the broker node over a non-blocking raw Ethernet socket using `poll()` and monotonic tick timers, handling incoming frames and periodic controller ticks.
+- **`packet.c` / `packet.h`:** Used to structure LQTT frames, defines header/flag/message-type constants, and provides helper functions for computing and verifying the 8-bit ones'-complement checksum.
+- **`lqtt_client.c` / `lqtt_client.h`:** Implements client-side protocol state and packet builders for SUBSCRIBE, UNSUBSCRIBE, PUBLISH, and PUBACK.
+- **`lqtt_broker.c` / `lqtt_broker.h`:** Implements broker-side protocol state, including subscription tables, per-topic retain ring buffers, and packet builders for SUBACK, UNSUBACK, PUBLISH, and PUBACK.
+- **`client_controller.c` / `client_controller.h`:** Provides an interface for apps to use LQTT as a client.
+- **`broker_controller.c` / `broker_controller.h`:** Provides an interface for apps to use LQTT as a broker.
+- **`raw_ethernet.c` / `raw_ethernet.h`:** Handles raw Ethernet socket and frames over the underlying network interface to send and receive LQTT packets over the Ethernet broadcast address to simulate a radio link.
+- **`client_node.c`:** Runs the interactive client CLI application over a non-blocking raw Ethernet socket using `poll()` and monotonic tick timers. Supports `sub`, `publish`, and `unsub` with optional `-qos` and `-retain` flags.
+- **`broker_node.c`:** Runs the broker node over a non-blocking raw Ethernet socket using `poll()` and monotonic tick timers, handling incoming frames and periodic controller ticks.
 
 ---
 
@@ -79,7 +114,7 @@ b1 tc qdisc replace dev b1-eth0 root netem corrupt 50%
 
 ### Packet Structure
 
-LQTT packets an 8-byte header followed by an optional payload (up to 120 bytes), with a maximum total packet size of 128 bytes:
+LQTT packets have an 8-byte header followed by an optional payload (up to 120 bytes), with a maximum total packet size of 128 bytes:
 
 ```text
  0                   1                   2                   3
@@ -163,14 +198,14 @@ Current implementation defaults balance reliability, memory footprint, and testa
 
 #### Client
 - **Max in-flight QoS 1 messages per client:** `32`
-- **Max retries (client $\rightarrow$ broker ACK-required messages):** `5`
+- **Max retries (client -> broker ACK-required messages):** `5`
 - **Retry interval:** `200` ticks *(set intentionally high to make QoS behavior easier to observe/test)*
 - **Retry jitter:** `0` to `15` ticks
 - **Tick duration:** `10 ms`
 
 #### Broker
 - **Max in-flight QoS 1 messages per client:** `8`
-- **Max retries (broker $\rightarrow$ client ACK-required messages):** `5`
+- **Max retries (broker -> client ACK-required messages):** `5`
 - **Retry interval:** `20` ticks
 - **Retry jitter:** `0` to `15` ticks
 - **Tick duration:** `50 ms`
