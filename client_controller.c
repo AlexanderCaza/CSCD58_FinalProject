@@ -135,7 +135,16 @@ bool client_subscribe(client_controller_t *controller, uint8_t topic_id, bool qo
         return false;
     }
 
-    return send_and_track(controller, true, LQTT_MSG_SUBSCRIBE_ACK, &packet);
+    if (!send_and_track(controller, true, LQTT_MSG_SUBSCRIBE_ACK, &packet)) {
+        return false;
+    }
+
+    // Mark subscribed here instead of so retained messages arriving before SUBACK are not dropped
+    uint8_t qos_val = qos1 ? 2 : 1;
+    controller->subbed_topics[topic_id] = qos_val;
+    controller->node.subbed_topics[topic_id] = qos_val;
+
+    return true;
 }
 
 bool client_unsubscribe(client_controller_t *controller, uint8_t topic_id) {
@@ -236,9 +245,15 @@ void client_controller_tick(client_controller_t *controller) {
         if (slot->ticks_remaining == 0) {
             // Give up on packet if at max retries
             if (slot->retries >= CLIENT_MAX_RETRIES) {
+                // If it's a subscribe packet, unset the subbing
+                if (slot->expected_ack == LQTT_MSG_SUBSCRIBE_ACK) {
+                    controller->subbed_topics[slot->topic_id] = 0;
+                    controller->node.subbed_topics[slot->topic_id] = 0;
+                }
                 slot->active = false;
                 continue;
             }
+
 
             slot->retries++;
             slot->packet.flags |= LQTT_FLAG_DUPE;

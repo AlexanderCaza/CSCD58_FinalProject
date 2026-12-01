@@ -27,6 +27,12 @@ This project defines **LQTT**, a lightweight publish/subscribe wire protocol des
 make
 ```
 
+If needed clean stale objects with:
+```bash
+make clean
+```
+
+
 ### Build the Mininet topology
 ```bash
 sudo python3 topo.py
